@@ -25,9 +25,9 @@ AI_KNOWLEDGE_DB    = DATA_DIR / "ai_knowledge.db"
 
 | File | Holds |
 |---|---|
-| `user_records.db` | Sessions, transcripts, tenants, panel users, users, requests, consultants, learning weights. |
+| `user_records.db` | Sessions, transcripts, tenants, panel users, users, requests, consultants, plans and subscriptions, top-ups, audit log, rate-limit counters. |
 | `appointments.db` | Crawled availability and the crawl-run history. |
-| `ai_knowledge.db` | Reserved for the knowledge base. |
+| `ai_knowledge.db` | The learning weights: the `concept_feedback` table (one row per tenant × counselor × concept). |
 | `mapping.json` | Counselor name → booking-page URL, written by the crawler. |
 | `consultants_profile_full.json` | The seed roster, imported into the `consultants` table on first run. |
 
@@ -130,8 +130,8 @@ CREATE TABLE IF NOT EXISTS panel_users (
 )
 ```
 
-`role` is `super` or `admin`. A `super` account has `tenant_id = NULL` and sees every
-tenant; a regular `admin` is bound to one tenant. The password is stored as a
+`role` is `super_admin` or `admin`. A `super_admin` account has `tenant_id = NULL` and
+sees every tenant; a regular `admin` is bound to one tenant. The password is stored as a
 **hash**, never in plain text.
 
 ### `announcements` — the banner
@@ -304,8 +304,8 @@ by default) is the threshold at which the panel warns that the data is stale.
 
 ## Tenant isolation
 
-Almost every table carries a `tenant_id` column, defaulting to `1` — the Nikravan
-centre. `_migrate_tenant_columns()` walks this list and adds the column if an older
+Almost every table carries a `tenant_id` column, defaulting to `1` — the primary
+(demo) tenant. `_migrate_tenant_columns()` walks this list and adds the column if an older
 database is missing it:
 
 ```python
@@ -345,8 +345,28 @@ _seed_consultants_from_json(user_db)
 * `_seed_consultants_from_json()` only imports the JSON roster **if the `consultants`
   table is empty** — a fresh database is seeded, an existing one is left alone.
 
-`seed_initial_data()` also creates the Nikravan tenant and the super-admin account if
-they are missing, so a fresh deployment is usable immediately.
+`seed_initial_data()` also creates the demo tenant if it is missing, and the
+super-admin account when `SUPER_ADMIN_PASSWORD` is set, so a fresh deployment is
+usable immediately.
+
+---
+
+## Plans, top-ups and bookkeeping tables
+
+The v2 tables all live in `user_records.db` and are created by the versioned migrations
+in `app/migrations.py` (the applied version is recorded in `schema_version`):
+
+| Table | Purpose |
+|---|---|
+| `plans` | The plan catalogue: code, monthly quota, price, LLM mode. |
+| `tenant_plans` | Each tenant's current plan and period usage. |
+| `plan_history` | One row per plan change, for the record. |
+| `topup_packages` | Purchasable request top-ups. |
+| `topup_requests` | Tenants' top-up purchase requests and their approval status. |
+| `audit_log` | The panel audit trail, written by `app/audit_service.py`. |
+| `few_shot_examples` | Super-admin examples that steer the LLM plans. |
+| `rate_limits` | Fixed-window rate-limit counters, written by `app/ratelimit.py`. |
+| `schema_version` | The applied-migration marker. |
 
 ---
 
@@ -355,16 +375,17 @@ they are missing, so a fresh deployment is usable immediately.
 `gc_expired_sessions()` is called by the scheduler:
 
 ```python
-conn.execute("DELETE FROM widget_sessions WHERE expires_at < datetime('now')")
-conn.execute("DELETE FROM widget_messages WHERE token NOT IN (SELECT token FROM widget_sessions)")
+conn.execute("DELETE FROM widget_sessions WHERE expires_at < datetime('now', '-30 days')")
 conn.execute("DELETE FROM widget_messages WHERE created_at < datetime('now', '-30 days')")
+conn.execute("DELETE FROM widget_messages WHERE token NOT IN (SELECT token FROM widget_sessions)")
 ```
 
 Three deletions, in order:
 
-1. Sessions past their expiry.
-2. Messages whose session no longer exists — the orphan cleanup.
-3. Messages older than 30 days, regardless of the session.
+1. Sessions **30 days past** their expiry — expired sessions are kept for a month so
+   the admin inbox can still show recent conversations.
+2. Messages older than 30 days, regardless of the session.
+3. Messages whose session no longer exists — the orphan cleanup.
 
 **Requests are never deleted by the GC.** `user_requests` is the business record and
 lives until an operator removes it.

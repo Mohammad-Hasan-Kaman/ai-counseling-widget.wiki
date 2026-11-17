@@ -34,7 +34,7 @@ example shows `[REDACTED]`, because a real key is a credential.
 
 ## What the loader does
 
-`static/widget.js` is a single IIFE — about 4.4 KB, no dependencies, no imports.
+`static/widget.js` is a single IIFE — about 6.8 KB, no dependencies, no imports.
 
 ### 1. Resolve the origin and the key
 
@@ -73,10 +73,10 @@ of a short window.
 ### 3. Create the bubble and the iframe
 
 ```js
-bubble.innerHTML = '<span class="nikravan-ai-wrap" aria-hidden="true">' +
-  '<span class="nikravan-ai-badge">دستیار</span>' +
-  '<span class="nikravan-ai-badge">انتخاب</span>' +
-  '<span class="nikravan-ai-badge">مشاور</span></span>';
+bubble.innerHTML = '<span class="cw-ai-wrap" aria-hidden="true">' +
+  '<span class="cw-ai-badge">دستیار</span>' +
+  '<span class="cw-ai-badge">انتخاب</span>' +
+  '<span class="cw-ai-badge">مشاور</span></span>';
 
 frame.src = origin + "/widget?key=" + encodeURIComponent(apiKey);
 frame.title = "چت سامانه پذیرش";
@@ -96,8 +96,8 @@ Below **480px** the frame goes full-screen:
 
 ```css
 @media (max-width:480px){
-  #nikravan-widget-frame.open{position:fixed;inset:0;width:100vw;height:100dvh;max-height:none;border-radius:0;bottom:0;left:0;}
-  #nikravan-widget-root.open{display:none;}
+  #counseling-widget-frame.open{position:fixed;inset:0;width:100vw;height:100dvh;max-height:none;border-radius:0;bottom:0;left:0;}
+  #counseling-widget-root.open{display:none;}
 }
 ```
 
@@ -112,9 +112,12 @@ there is no bubble floating over the full-screen chat.
 try { localStorage.setItem(OPEN_KEY, open ? "1" : "0"); } catch (e) {}
 ```
 
-The key is `nikravan_widget_open`. On load, if it is `"1"`, the widget reopens
-automatically. Every `localStorage` call is wrapped in `try/catch` — a browser with
-storage disabled must not break the widget.
+The key is `counseling_widget_open`. The stored state is honoured **only when the
+page load is a reload** (the navigation type reported by
+`performance.getEntriesByType("navigation")` is `"reload"`): a reloaded page reopens
+the widget if it was open, while a fresh navigation always starts closed. Every
+`localStorage` call is wrapped in `try/catch` — a browser with storage disabled must
+not break the widget.
 
 ---
 
@@ -126,8 +129,8 @@ The chat inside the iframe cannot reach `window.parent` freely, so it uses
 ```js
 window.addEventListener("message", function (e) {
   if (e.origin !== origin) return;
-  if (e.data === "nikravan-widget-close") toggle(false);
-  if (e.data === "nikravan-widget-ensure-visible") { ... }
+  if (e.data === "counseling-widget-close") toggle(false);
+  if (e.data === "counseling-widget-ensure-visible") { ... }
 });
 ```
 
@@ -135,17 +138,20 @@ Two messages are defined:
 
 | Message | Effect |
 |---|---|
-| `nikravan-widget-close` | Closes the frame and restores the page. |
-| `nikravan-widget-ensure-visible` | Fixes the scroll position after the mobile keyboard zooms the page. |
+| `counseling-widget-close` | Closes the frame and restores the page. |
+| `counseling-widget-ensure-visible` | Fixes the scroll position after the mobile keyboard zooms the page. |
 
 **The origin check is the security boundary.** A message from any other origin is
 ignored outright.
 
-When the widget closes, it restores the page scroll:
+When the widget closes on a narrow screen (`window.innerWidth <= 480`), it restores
+the page scroll:
 
 ```js
-try { window.scrollTo(0, 0); } catch (e) {}
-try { window.parent.scrollTo(0, 0); } catch (e) {}
+if (window.innerWidth <= 480) {
+  try { window.scrollTo(0, 0); } catch (e) {}
+  try { window.parent.scrollTo(0, 0); } catch (e) {}
+}
 ```
 
 ---
@@ -168,7 +174,7 @@ async def widget_page(key: str = ""):
 ```
 
 The centre's name comes from the API key, so the header reads
-`🌸 سامانه هوشمند پذیرش {tenant_name}` — **not** a hard-coded Nikravan. The name is
+`🌸 سامانه هوشمند پذیرش {tenant_name}` — never a hard-coded centre name. The name is
 HTML-escaped before it is substituted.
 
 `static/widget.html` is a small RTL document:
@@ -176,8 +182,8 @@ HTML-escaped before it is substituted.
 ```html
 <html lang="fa" dir="rtl">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-<link rel="stylesheet" href="/static/widget.css?v=5">
-<script src="/static/widget-app.js?v=5"></script>
+<link rel="stylesheet" href="/static/widget.css?v=6">
+<script src="/static/widget-app.js?v=6"></script>
 ```
 
 `user-scalable=no` keeps the layout stable while the on-screen keyboard appears.
@@ -280,7 +286,7 @@ class NoCacheStatic(StaticFiles):
 
 Static assets are served with `no-cache, max-age=300` — a change to the widget
 reaches the client's site within five minutes, without a cache-busting dance. The
-widget's own HTML and JS additionally carry a `?v=5` query string.
+widget's own HTML and JS additionally carry a `?v=6` query string.
 
 ---
 

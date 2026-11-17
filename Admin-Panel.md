@@ -1,11 +1,14 @@
 # Admin Panel
 
 The admin panel is a **server-rendered FastAPI app** — Jinja2 templates, no SPA, no
-JavaScript framework. It lives at `/admin` and is mounted from `app/routers/admin.py`.
-Templates live in `app/templates/`.
+JavaScript framework. It lives at `/admin` and is mounted from five router modules
+(`app/routers/admin.py`, `inbox_leads.py`, `plans.py`, `report.py`, `super_routes.py`,
+with shared helpers in `panel_common.py`). Templates live in `app/templates/`.
 
-There are **27 routes**. Everything below is what the code actually does — not a product
-wishlist.
+There are **58 routes**. Beyond the pages described below, clinic admins also get
+branch management (`/admin/branches`), a report page with CSV export (`/admin/report`)
+and top-up purchasing (`/admin/topups`). Everything below is what the code actually
+does — not a product wishlist.
 
 ---
 
@@ -47,9 +50,10 @@ random salt (`app/auth.py`). Verification is `hmac.compare_digest` — constant 
 
 ### Login rate limit
 
-**10 attempts per 5 minutes per IP.** The counter is a module-level
-`dict[str, list[float]]` capped at 5,000 keys, with stale entries pruned once the cap
-is passed. Over the limit, the login page re-renders with an error rather than a 429.
+**10 attempts per 5 minutes per IP**, enforced by the same database-backed limiter as
+the chat API (`app/ratelimit.py`), so the counter is shared across workers. Over the
+limit, the login page is re-rendered with status `429` and the message «تلاش‌های ورود
+بیش از حد مجاز. ۵ دقیقه صبر کنید.»
 
 ### Changing a password
 
@@ -178,7 +182,7 @@ Uploads an Excel file (`.xlsx`) that replaces the clinic's counselor data.
 
 The handler checks three things before it touches the database:
 
-1. the file is **at most 10 MB**,
+1. the file is **at most 5 MB**,
 2. it starts with the `PK` magic bytes — a real ZIP container, i.e. a real `.xlsx`
    rather than a renamed CSV,
 3. the filename ends in `.xlsx` or `.xlsm`.
@@ -247,11 +251,11 @@ Starts a manual crawl of the availability calendar. The crawl is **single-flight
 second request while one is running is rejected, and the status endpoint reports
 `running: true`.
 
-Both crawler routes are **restricted to the `nikravan` tenant** — the availability
-calendar belongs to one specific center, so another clinic's admin gets `403`:
+Both crawler routes are **restricted to the `demo` tenant** — the manual crawl is
+wired to the seeded demo tenant's center, so another clinic's admin gets `403`:
 
 ```python
-if tenant["slug"] != "nikravan":
+if tenant["slug"] != "demo":
     return JSONResponse({"running": False}, status_code=403)
 ```
 
@@ -271,6 +275,11 @@ Six routes under `/admin/super/`:
 | `POST /admin/super/tenants/{id}/toggle` | Enables or disables a clinic. A disabled clinic's chat API returns `403`. |
 | `POST /admin/super/tenants/{id}/domains` | Sets the `allowed_domains` list that the chat API enforces. |
 | `POST /admin/super/tenants/{id}/add-admin` | Adds another admin account for a clinic. |
+| `POST /admin/super/tenants/{id}/assign-plan` | Assigns a plan to a clinic; the same area resets quotas and applies a quota override. |
+| `POST /admin/super/tenants/{id}/llm` | Sets the clinic's LLM endpoint and (Fernet-encrypted) API key; `/llm/models` and `/llm/test` probe the provider. |
+| `GET/POST /admin/super/plans` (+ `/new`, `/{id}/edit`) | The plan catalogue: create and edit plans (quota, price, LLM mode). |
+| `GET/POST /admin/super/topups` | Top-up packages and tenants' purchase requests. |
+| `GET/POST /admin/super/examples` | Few-shot examples that steer the LLM plans. |
 
 The super-admin dashboard (`super_tenants.html`) lists every clinic with its slug,
 status, key, user count and request count.
@@ -290,7 +299,14 @@ status, key, user count and request count.
 | `admin_conflicts.html` | Conflict resolution and suspicious numbers. |
 | `admin_consultants.html` | The roster manager. |
 | `admin_password.html` | The super-admin password change. |
+| `admin_branches.html` | Branch management for the clinic. |
+| `admin_report.html` | The report page (with CSV export). |
+| `admin_topups.html` | Top-up packages and purchase flow. |
+| `_nav.html` | The shared navigation partial. |
 | `super_tenants.html` | The tenant management table. |
+| `super_plans.html` / `super_plan_form.html` | The plan catalogue and its editor. |
+| `super_topups.html` | Top-up package administration. |
+| `super_examples.html` | Few-shot example management. |
 
 All of them inherit from `base.html`, which carries the `dir="rtl"` and the Persian
 typography.
@@ -309,8 +325,9 @@ Being explicit about this is more useful than a feature list:
   limit. A form POST from a cross-site page would carry the cookie on a top-level
   navigation, so this is a deliberate simplification, not an oversight — but it is a
   real gap if you deploy this to the open internet.
-* **No audit log.** A change to the flow or the roster is not recorded with a who/when.
-  `upload_history` records roster uploads, but nothing else.
+* **An audit log exists.** Panel actions are written to the `audit_log` table by
+  `app/audit_service.py`; plan changes are recorded in `plan_history`, and roster
+  uploads in `upload_history`.
 
 ---
 

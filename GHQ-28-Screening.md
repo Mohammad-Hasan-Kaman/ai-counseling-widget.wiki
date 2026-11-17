@@ -37,10 +37,13 @@ The four answer scales used:
 
 | Scale | Options |
 |---|---|
-| **Reverse-positive** (used for questions 1, 15–21) | `بیش از معمول` · `در حد معمول` · `کمتر از معمول` · `بسیار کمتر از معمول` |
-| **Positive** (questions 2–14, 22–27) | `به هیچ وجه` · `نه بیش از معمول` · `بیش از معمول` · `بسیار بیشتر از معمول` |
-| **Work-satisfaction** (questions 16–17) | `بهتر از معمول` · `تقریبا در حد معمول` · `بدتر از معمول` · `بسیار بدتر از معمول` |
-| **Suicidality** (questions 25, 28) | `هرگز` · `چنین فکر نمی کنم` · `به ذهنم خطور کرده است` / `گاهی به ذهنم می آید` · `قطعا چنین است` |
+| **Positive** (questions 2–14, 22–24, 26–27) | `به هیچ وجه` · `نه بیش از معمول` · `بیش از معمول` · `بسیار بیشتر از معمول` |
+| **Reverse-positive** (questions 15, 19–21) | `بیش از معمول` · `در حد معمول` · `کمتر از معمول` · `بسیار کمتر از معمول` |
+| **Question 1** (its own variant) | `بیش از معمول` · `در حد معمول` · `بدتر از معمول` · `بسیار بدتر از معمول` |
+| **Question 16** (its own variant) | `کمتر از معمول` · `در حد معمول` · `بیش از معمول` · `بسیار بیشتر از معمول` |
+| **Work-satisfaction** (question 17 only) | `بهتر از معمول` · `تقریبا در حد معمول` · `بدتر از معمول` · `بسیار بدتر از معمول` |
+| **Question 18** (تقریبا variant) | `بیش از معمول` · `تقریبا در حد معمول` · `کمتر از معمول` · `بسیار کمتر از معمول` |
+| **Suicidality** (questions 25, 28) | `هرگز` · `چنین فکر نمی کنم` · `به ذهنم خطور کرده است` (25) / `گاهی به ذهنم می آید` (28) · `قطعا چنین است` |
 
 Question 25 asks about thoughts of self-harm and question 28 asks about thoughts of
 ending one's life. Both are part of the instrument, and both are asked verbatim.
@@ -133,7 +136,7 @@ def calculate_ghq_scores(answers):
     return scores
 ```
 
-The maximum possible total is `7 × 3 = 84`.
+The maximum possible total is `28 × 3 = 84`.
 
 ### Interpretation
 
@@ -162,7 +165,7 @@ The closing line depends on the total:
 | Condition | Line |
 |---|---|
 | `total >= 43` **or** `depression >= 15` | ⚠️ وضعیت سلامت روان شما نیازمند توجه تخصصی است. پیشنهاد می‌کنیم در اسرع وقت نوبت مشاوره خود را ثبت فرمایید. |
-| `total >= 22` (and not the above) | ⚡ سلامت روان شما در برخی حوزه‌ها در معرض آسیب است. مشاوره می‌تواند کمک کننده باشد. |
+| `total >= 24` (and not the above) | ⚡ سلامت روان شما در برخی حوزه‌ها در معرض آسیب است. مشاوره می‌تواند کمک کننده باشد. |
 | otherwise | ✅ وضعیت سلامت عمومی شما مطلوب است. |
 
 The message is **prepended** to the flow's ending reply, so the visitor sees the

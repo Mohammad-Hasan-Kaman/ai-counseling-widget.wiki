@@ -128,43 +128,30 @@ real clinic.
 ## 2. Login attempt limit (anti brute-force)
 
 ```python
-def _login_allowed(ip: str) -> bool:
-    now = _time.time()
-    if len(_login_hits) > _LOGIN_MAX_KEYS:
-        cutoff = now - 300
-        for k in [k for k, v in _login_hits.items() if not v or v[-1] < cutoff]:
-            _login_hits.pop(k, None)
-    hits = _login_hits.get(ip, [])
-    hits = [t for t in hits if now - t < 300]
-    _login_hits[ip] = hits
-    if len(hits) >= 10:
-        return False
-    hits.append(now)
-    return True
+if not rate_ok(f"login:{ip}", 10, 300):
+    # over the limit → the login page is re-rendered with status 429
 ```
 
 * **10 attempts per 5 minutes per IP.**
 * The eleventh attempt gets a **429** with
   `تلاش‌های ورود بیش از حد مجاز. ۵ دقیقه صبر کنید.` ("Too many login attempts. Wait 5 minutes.")
-* The counter is pruned once it passes 5,000 keys.
 * **A wrong username and a wrong password give the same message and the same
   status** — 401 with `نام کاربری یا رمز عبور نادرست است.` ("Incorrect username or
   password.") — so the form does not reveal whether a username exists at all.
 
-This counter lives **in the memory of the process it runs in**. It resets on
-restart, and with more than one worker each worker keeps its own counter. That is
-the same single-worker limitation the chat rate limit has.
+The counter is the shared database-backed limiter (`app/ratelimit.py`) — the same
+one the chat API uses. It is shared across workers and survives restarts.
 
 ---
 
 ## 3. Chat API rate limit
 
 ```python
-_RATE_LIMIT = 30
+_RATE_LIMIT = 60
 _RATE_WINDOW = 60
 ```
 
-**30 requests per 60 seconds**, keyed on the client IP:
+**60 requests per 60 seconds**, keyed on the client IP:
 
 | Endpoint | Key |
 |---|---|
@@ -179,13 +166,13 @@ Exceeding the limit returns **429** with
 `درخواست بیش از حد مجاز. لطفاً کمی صبر کنید.` ("Too many requests. Please wait
 a moment.")
 
-The implementation is a `defaultdict(deque)` of timestamps. A background sweep
-runs at most once per window and removes expired keys, and the total number of
-keys is capped at 10,000 — when the cap is reached the oldest key is evicted so
-the memory stays bounded.
+The implementation is a fixed window in SQLite (`app/ratelimit.py`): each key has
+a row in the `rate_limits` table holding the window start and the count, bumped per
+request.
 
-**This is a fairness control, not a security control.** It lives in process
-memory, so each worker has its own and a restart clears it.
+**This is a fairness control, not a security control.** Because the counter lives
+in the database, every worker enforces the same limit and a restart does not clear
+it.
 
 ---
 
@@ -242,7 +229,9 @@ The host comes from the `Origin` header, and falls back to `Referer`:
 ```python
 origin = request.headers.get("origin") or request.headers.get("referer") or ""
 host = urlparse(origin.lower()).hostname or ""
-if host and not _host_allowed(host, domains):
+if not host:
+    raise HTTPException(status_code=403, detail="دامنه مجاز نیست.")
+if host != _widget_host(request) and not _host_allowed(host, domains):
     raise HTTPException(status_code=403, detail="دامنه مجاز نیست.")
 ```
 
@@ -251,9 +240,10 @@ Three things worth knowing:
 * **Exact host match or a subdomain only.** `client.com` matches `client.com` and
   `www.client.com`. It does **not** match `notclient.com`, and it does **not**
   match `client.com.evil.net`. A plain substring check would have matched both.
-* **An empty `Origin` header is not rejected.** The check only runs when `host` is
-  non-empty — so a non-browser client that sends no `Origin` is not blocked by this
-  rule. This is a browser domain allow-list, not an authentication mechanism.
+* **An empty `Origin` header is rejected.** The check is fail-closed: with no host
+  to check, the request gets the same 403. The single exception is the widget's own
+  host (`_widget_host(request)`) — the widget's iframe fetches are relative, so their
+  `Origin` is the service's own host, and it is always allowed.
 * **An empty `allowed_domains` list skips the check entirely** — the clinic is
   unrestricted. That is the default for a new clinic.
 
@@ -336,9 +326,12 @@ reach into the host page's DOM.
 
 ## 9. Data minimisation
 
-* **No visitor data ever leaves the server.** No external AI API, no outside LLM,
-  no analytics script, no tracking pixel. The whole reasoning path is local — the
-  README calls it "Fully local AI" and it genuinely is.
+* **The built-in engine never sends visitor data anywhere.** Concept extraction,
+  GHQ scoring and matching all run locally; there is no analytics script and no
+  tracking pixel. The one exception is a tenant on an **LLM plan**: its conversation
+  text is sent to the LLM endpoint its operator configured (and the provider API key
+  is stored Fernet-encrypted). Tenants on the rule-engine plans keep everything on
+  the server.
 * Conversation text is stored in `widget_messages`, and the hourly GC removes
   messages older than **30 days** along with orphaned messages.
 * **Requests are never deleted automatically** — `user_requests` is a business
@@ -358,14 +351,11 @@ Being explicit about gaps matters more than the feature list.
 |---|---|
 | **No `Content-Security-Policy`** | Frame-embedding control is `X-Frame-Options` alone. |
 | **No HSTS header** | TLS enforcement is delegated to Nginx. |
-| **Rate limit lives in process memory** | It resets on restart and each worker has its own. `--workers 1` is mandatory. |
 | **No account lockout** | The login limit is per-IP, not per-account. A distributed attack is not stopped. |
 | **No 2FA** | The panel has passwords only. |
-| **No panel audit log** | Nothing records who changed a flow or exported leads. |
 | **The API key is readable in page source** | It is more a clinic identifier than a secret. Rotating the key is the answer. |
-| **No encryption at rest** | The SQLite files are plain. Protect them with disk encryption and filesystem permissions. |
+| **No encryption at rest for the databases** | The SQLite files themselves are plain — protect them with disk encryption and filesystem permissions. One exception: tenants' LLM API keys are stored Fernet-encrypted. |
 | **XSS is only half-covered** | The clinic name and flow text are HTML-escaped when substituted, and the widget renders its own HTML from a small controlled set — but there is no CSP as a second line of defence. |
-| **The `Origin` header can be absent** | The domain allow-list does not apply to a client that sends no `Origin`. |
 
 ---
 

@@ -38,33 +38,50 @@ folder and restart.
 ```
 ai-counseling-widget/
 ├── app/
-│   ├── main.py                  4.6K  FastAPI app, lifespan, middleware, static mount, landing
-│   ├── config.py                1.5K  Every path and environment variable
-│   ├── db.py                    4.7K  get_conn, init_all_dbs, gc_expired_sessions
-│   ├── auth.py                  3.6K  PBKDF2 hashing, signed cookies, role guards
-│   ├── tenants.py               10K   Tenant CRUD, seeding, the default flow
-│   ├── session_store.py         24K   The state machine and the conversation engine
-│   ├── internal_ai_engine.py    36K   SpiralMatchEngine, concept extraction, learning weights
-│   ├── ghq_analyzer.py          8.4K  The 28 questions, sub-scales, scoring
-│   ├── user_db.py               24K   Users, requests, consultants, conflicts
-│   ├── crawler.py               10K   The availability crawler
-│   ├── admin_tools.py           8.2K  The Excel export
-│   ├── excel_to_json.py         5.1K  Excel → JSON for the roster
+│   ├── main.py                  9.4K  FastAPI app, lifespan, middleware, static mount, landing
+│   ├── config.py                2.1K  Every path and environment variable
+│   ├── db.py                    6.4K  get_conn, init_all_dbs, gc_expired_sessions
+│   ├── auth.py                  3.7K  PBKDF2 hashing, signed cookies, role guards
+│   ├── tenants.py               12K   Tenant CRUD, seeding, the default flows
+│   ├── session_store.py         52K   The state machine and the conversation engine
+│   ├── internal_ai_engine.py    47K   SpiralMatchEngine, concept extraction, learning weights
+│   ├── ghq_analyzer.py          8.8K  The 28 questions, sub-scales, scoring
+│   ├── user_db.py               28K   Users, requests, consultants, conflicts
+│   ├── crawler.py               14K   The availability crawler
+│   ├── crawl_state.py           7.0K  Database leases for the scheduled jobs
+│   ├── ratelimit.py             3.6K  The database-backed rate limiter
+│   ├── admin_tools.py           12K   The Excel export
+│   ├── excel_to_json.py         5.7K  Excel → JSON for the roster
+│   ├── plan_service.py          47K   Plans, quotas, top-ups
+│   ├── llm_service.py           11K   LLM provider calls
+│   ├── llm_flow.py              20K   The flow engine's LLM mode
+│   ├── encryption_service.py    1.0K  Fernet encryption for stored LLM keys
+│   ├── audit_service.py         1.1K  The panel audit log
+│   ├── report_service.py        5.9K  Report aggregation and CSV export
+│   ├── migrations.py            21K   Versioned database migrations
 │   └── routers/
-│       ├── chat.py              5.6K  The public API — three routes
-│       └── admin.py             47K   The panel — 27 routes
+│       ├── chat.py              10K   The public API — three routes
+│       ├── admin.py             48K   The panel core
+│       ├── inbox_leads.py       12K   Inbox and leads
+│       ├── plans.py             21K   Plans, top-ups, super-admin plan tools
+│       ├── report.py            2.8K  The report page and CSV export
+│       ├── super_routes.py      11K   Super-admin tenant management
+│       └── panel_common.py      1.6K  Shared panel helpers
 ├── static/
-│   ├── widget.js                4.5K  The loader that gets embedded on a client site
-│   ├── widget-app.js            10K   The chat client inside the iframe
-│   ├── widget.css               4.0K  The widget styles
-│   ├── widget.html              1.1K  The iframe document
+│   ├── widget.js                6.8K  The loader that gets embedded on a client site
+│   ├── widget-app.js            13K   The chat client inside the iframe
+│   ├── widget.css               3.9K  The widget styles
+│   ├── widget.html              1.0K  The iframe document
 │   ├── landing.html             10K   The product landing page
+│   ├── pricing.html             21K   The public pricing page
 │   └── demo.html                3.0K  The per-tenant demo page
-├── app/templates/               9 Jinja2 templates for the panel
-├── docs/                        Screenshots for the README
+├── app/templates/               18 Jinja2 templates for the panel
+├── tests/                       The pytest suite (21 test modules + conftest.py)
+├── tools/                       Operator utilities (DB inspection, cleanup, checks)
 ├── data/                        Runtime state — git-ignored
 ├── .env.example                 The environment template
 ├── requirements.txt             Pinned dependencies
+├── requirements-dev.txt         Test dependencies (pytest)
 ├── Dockerfile
 ├── docker-compose.yml
 └── DEPLOY.md
@@ -76,7 +93,7 @@ ai-counseling-widget/
 |---|---|
 | A new API endpoint | `app/routers/chat.py` |
 | A new panel page | `app/routers/admin.py` + `app/templates/` |
-| The intake questions | `app/tenants.py` → `DEFAULT_NIKRAVAN_FLOW` |
+| The intake questions | `app/tenants.py` → `DEFAULT_DEMO_FLOW` |
 | The matching rules | `app/internal_ai_engine.py` |
 | The GHQ questions | `app/ghq_analyzer.py` |
 | The widget's look | `static/widget.css` |
@@ -86,7 +103,7 @@ ai-counseling-widget/
 
 ## The two big modules
 
-`internal_ai_engine.py` (36 KB) and `session_store.py` (24 KB) are the two files that
+`internal_ai_engine.py` (47 KB) and `session_store.py` (52 KB) are the two files that
 hold the behaviour. Everything else is plumbing around them.
 
 ### `session_store.py` — the conversation
@@ -97,11 +114,11 @@ The public surface is small:
 def create_session(tenant_id: int) -> str
 def get_session(token: str) -> dict | None
 def log_message(token: str, role: str, text: str)
-def handle_message(token: str, text: str) -> Reply
+def handle_message(token: str, text: str) -> BotReply
 ```
 
 `handle_message` is the entry point. It reads the session, dispatches on the state,
-and returns a `Reply` object with `text`, `html`, `quick_replies`, `input_type` and
+and returns a `BotReply` object with `text`, `html`, `quick_replies`, `input_type` and
 `done`. Everything else — `_advance_state`, `_handle_step`, `_handle_ghq`,
 `_lead_capture`, `_finish`, `_restart` — is private to the module.
 
@@ -115,11 +132,12 @@ carry a small Markdown subset — `**bold**`, `*italic*`, `` `code` ``, and
 The public surface:
 
 ```python
-def match(user_info: dict, tenant_id: int) -> list[dict]
-def names_match(a: str, b: str) -> bool
-def record_feedback_direct(...)
-def get_learning_weight(...)
-def get_learning_stats(...)
+engine = SpiralMatchEngine()
+engine.match(user_info, tenant_id) -> list[dict]   # a method, not a module function
+names_match(a: str, b: str) -> bool
+record_feedback_direct(...)
+get_learning_weight(...)
+get_learning_stats(...)
 ```
 
 `match()` is pure rule-based scoring — read [Matching Engine](Matching-Engine) for
@@ -132,19 +150,20 @@ roster changes.
 
 ### A new step in the intake flow
 
-The flow is data, not code. Add a step to `DEFAULT_NIKRAVAN_FLOW` in
-`app/tenants.py`:
+The flow is data, not code. Add a step to `DEFAULT_DEMO_FLOW` in
+`app/tenants.py` (or to a tenant's stored flow):
 
 ```python
 {
-    "prompt": "سؤالتان را بنویسید…",
     "key": "my_answer",
-    "type": "text",          # text | phone | number | choice
-    "optional": False,
+    "type": "text",          # text | phone | number | choice | chips | chips+text
+    "label": "سؤالتان را بنویسید…",
+    "source": "my_answer",   # a standard field name — anything else lands in custom_data
+    # "conditional": "relationship=برای فرزندم",
 }
 ```
 
-Steps are numbered from 0, and the `prompt` supports the same Markdown subset as
+Steps are numbered from 0, and the `label` supports the same Markdown subset as
 every other message. The admin panel's flow editor writes the same JSON, so a step
 added this way is immediately editable in the UI.
 
@@ -197,8 +216,8 @@ anything longer is rejected before it reaches the database.
 
 ## Ground rules
 
-These come from `CONTRIBUTING.md` and they are not stylistic preferences — breaking
-them breaks the product.
+These are the project's own ground rules, and they are not stylistic preferences —
+breaking them breaks the product.
 
 ### English in the repo, Persian in the product
 
@@ -221,11 +240,14 @@ password, or customer data.
 This is the one that matters most. A new cache, a new table or a new query that
 isn't filtered by `tenant_id` leaks one clinic's data to another.
 
-### No external AI service calls
+### Local by default
 
 > Matching runs locally by design.
 
-No visitor data leaves the server. There is no LLM API, no third-party analytics.
+The built-in engine makes no external AI calls, and on the rule-engine plans no
+visitor data leaves the server. An LLM plan is the operator's explicit opt-in: it
+sends the conversation to the endpoint the operator configured, and the local engine
+remains the fallback.
 
 ---
 
@@ -247,7 +269,17 @@ No visitor data leaves the server. There is no LLM API, no third-party analytics
 
 ## Testing
 
-**There is no automated test suite in the repository.** The verification is manual:
+**The repository has a pytest suite** — 21 test modules plus `conftest.py` under
+`tests/`, running fully offline (no network, no real LLM calls):
+
+```bash
+pip install -r requirements-dev.txt
+python -m pytest
+```
+
+It covers the state machine, the engine, GHQ scoring, plans and quotas, rate limiting
+and the domain checks. The panel's rendered pages and the embed behaviour are still
+best verified by hand:
 
 | Check | How |
 |---|---|
@@ -259,8 +291,8 @@ No visitor data leaves the server. There is no LLM API, no third-party analytics
 | The crawl works | Trigger a manual run and watch the progress |
 | A change is isolated | Log in as two different tenants and check the data does not cross |
 
-This is a deliberate trade-off of a small project, and it means **a change that
-touches the state machine has to be walked by hand, step by step.**
+A change that touches the state machine should land with a test **and** a manual
+walk-through, step by step.
 
 ---
 

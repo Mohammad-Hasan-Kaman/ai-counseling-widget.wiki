@@ -40,8 +40,10 @@ If the tenant has `allowed_domains` configured, the server checks the `Origin` h
 its subdomains** — `example.com` matches `www.example.com` and `app.example.com`, but
 not `notexample.com` and not `example.com.evil.net`.
 
-* No `Origin` header (for example a server-to-server call) → the check is skipped.
 * A host outside the list → `403` with `"دامنه مجاز نیست."`.
+* No `Origin` or `Referer` header at all → the check **fails closed** and the request is
+  rejected the same way. The single exception is the widget's own host — the origin the
+  service itself is served from — which is always allowed.
 
 ---
 
@@ -66,13 +68,14 @@ Creates a new session, or restores an existing one.
     { "role": "bot", "text": "سلام! خوش آمدید.", "html": "<p>سلام! خوش آمدید.</p>" }
   ],
   "quick_replies": [],
+  "input_type": "text",
   "announcement": null
 }
 ```
 
-**Restored session response** — same shape, but `messages` contains the single prompt
-that matches the current state, so the client can re-render mid-conversation after a
-page reload:
+**Restored session response** — same shape, but `messages` contains **two** messages:
+the flow's welcome message and the prompt that matches the current state, so the client
+can re-render mid-conversation after a page reload:
 
 ```json
 {
@@ -86,6 +89,21 @@ page reload:
 ```
 
 The `announcement` field is the active broadcast for the tenant, or `null`.
+
+**Locked tenant response** — if the tenant has no active plan, `/session` answers `200`
+with a locked payload instead of starting a conversation:
+
+```json
+{
+  "locked": true,
+  "lock_message": "…",
+  "token": null,
+  "state": -2,
+  "messages": []
+}
+```
+
+`/message` returns the same locked shape for a tenant whose plan lapses mid-session.
 
 ### `POST /api/chat/message`
 
@@ -118,7 +136,7 @@ Sends one visitor message and advances the flow.
 | `reply.text` | Plain text, Markdown source. |
 | `reply.html` | The same message rendered to HTML by `md_to_html()`. |
 | `reply.quick_replies` | Chips to render under the message. Empty for free-text prompts. |
-| `reply.input_type` | `text`, `phone`, or `number` — tells the client which keyboard to show and which client-side validation to apply. |
+| `reply.input_type` | `text`, `phone`, `number`, `choice`, `chips` or `chips+text` — tells the client which keyboard to show and which client-side validation to apply. |
 | `done` | `true` once the flow has reached an ending. |
 
 **Errors:**
@@ -143,8 +161,8 @@ No authentication. Useful as a liveness probe behind a reverse proxy.
 
 ## Rate limiting
 
-Both write endpoints are rate limited, **30 requests per 60 seconds**, by an in-process
-sliding window. The key is derived from the client IP:
+Both write endpoints are rate limited, **60 requests per 60 seconds**, by a
+database-backed fixed window (`app/ratelimit.py`). The key is derived from the client IP:
 
 | Endpoint | Rate-limit key |
 |---|---|
@@ -153,13 +171,11 @@ sliding window. The key is derived from the client IP:
 
 Consequences worth knowing:
 
-* The limit is **per process**. Behind multiple workers or replicas, the effective limit
-  is multiplied by the number of workers, because the counter is a module-level
-  `dict[str, deque]` and not shared.
+* The limit is **shared across workers and survives restarts**, because the counter is
+  a row in the `rate_limits` table of `user_records.db`, not process memory.
 * The message key is the first 12 characters of the token, so two different long tokens
   that share a prefix would share a bucket.
-* Stale keys are garbage-collected once per window, and the map is capped at 10,000
-  keys — the oldest key is evicted when the cap is hit.
+* The window is **fixed**, not sliding: a key's counter resets when its window expires.
 
 A `429` is returned before any work is done, so the message is **not** consumed: the
 visitor can simply resend it.
@@ -198,16 +214,19 @@ header and CORS story.
 
 `static/widget.js` is the loader that a client site includes. It:
 
-1. reads the API key from the `<script>` tag's `data-key` attribute (or the `?key=`
-   query string),
-2. injects a floating bubble labelled `"ستیار انتخاب مشاور"`,
-3. lazily loads `static/widget-app.js` when the visitor opens the bubble,
+1. reads the API key from the `<script>` tag's `data-key` attribute,
+2. injects a floating bubble whose badge cycles the words «دستیار», «انتخاب» and
+   «مشاور»; its `aria-label` comes from `data-brand` (default «گفتگو با ما»),
+3. creates the iframe — `origin + "/widget?key=" + encodeURIComponent(apiKey)` —
+   immediately at mount; `static/widget-app.js` runs **inside that iframe**, not in
+   the host page,
 4. and the app script drives the session loop: `POST /session` → render the first
    prompt → `POST /message` per visitor input → render `reply.html` and
    `reply.quick_replies`.
 
-The same `?key=` also selects the per-client demo, so a clinic can share one link with
-a prospect and have that prospect's conversation recorded under their own key.
+The per-client demo page (`/demo/{api_key}`) embeds the same loader with that
+tenant's key, so a clinic can share one link with a prospect and have that prospect's
+conversation recorded under their own key.
 
 ---
 

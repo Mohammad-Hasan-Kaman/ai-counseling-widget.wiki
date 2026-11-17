@@ -2,9 +2,9 @@
 
 Every tenant owns its own conversation script. The script — the **flow** — is a JSON
 document stored in the `tenants.flow_config` column, and the widget executes it
-step by step. There is no hard-coded questionnaire: the ten steps of the Nikravan flow
-and the two steps of a public tenant's flow are the *same code* running on *different
-data*.
+step by step. There is no hard-coded questionnaire: the eleven steps of the seeded
+demo flow and the seven steps of the default flow for new tenants are the *same code*
+running on *different data*.
 
 The engine lives in `app/session_store.py`; the flows themselves are defined in
 `app/tenants.py`.
@@ -15,7 +15,7 @@ The engine lives in `app/session_store.py`; the flows themselves are defined in
 
 ```json
 {
-  "welcome": "🌸 **سلام! به سامانه هوشمند پذیرش مرکز «خانواده نیک‌روان» خوش آمدید.** ...",
+  "welcome": "🌸 **سلام! به سامانه هوشمند پذیرش مرکز «مشاوره نمونه» خوش آمدید.** ...",
   "steps": [ ... ],
   "ghq": true,
   "ending": "recommend",
@@ -36,7 +36,7 @@ The engine lives in `app/session_store.py`; the flows themselves are defined in
 | Field | Meaning |
 |---|---|
 | `key` | The name the value is stored under. |
-| `type` | `text` · `phone` · `number` · `choice`. |
+| `type` | `text` · `phone` · `number` · `choice` · `chips` · `chips+text`. |
 | `label` | The question text. If absent, a default label is derived from the key. |
 | `options` | For `choice` steps — the allowed answers. Defaults to `["بله", "خیر"]`. |
 | `source` | Which standard field the value feeds. Defaults to `key`. |
@@ -57,34 +57,43 @@ prev_detail, expectation, preferred_gender, branch
 
 ## The two shipped flows
 
-### Nikravan (the centre itself)
+### The demo tenant
 
-`DEFAULT_NIKRAVAN_FLOW` — ten steps, GHQ on, ends with a recommendation:
-
-| # | Key | Type | Question |
-|---|---|---|---|
-| 1 | `full_name` | text | (asked as part of the welcome) نام و نام خانوادگی |
-| 2 | `phone` | phone | شماره تماس |
-| 3 | `gender` | choice | آقا / خانم |
-| 4 | `age` | number | سن |
-| 5 | `topic` | text | لطفاً موضوع اصلی یا مشکلی که برای آن به مشاوره نیاز دارید را بنویسید: |
-| 6 | `prev_therapy` | choice | آیا سابقه مراجعه قبلی به روان‌شناس یا روان‌پزشک داشته‌اید؟ (بله / خیر) |
-| 7 | `prev_detail` | text | *conditional* — در صورت تمایل توضیح مختصری درباره درمان قبلی بنویسید … |
-| 8 | `expectation` | text | انتظار یا رویکرد مدنظر شما از جلسات مشاوره چیست؟ |
-| 9 | `preferred_gender` | choice | ترجیح می‌دهید جنسیت مشاور شما چه باشد؟ (آقا / خانم / فرقی ندارد) |
-| 10 | `branch` | choice | کدام شعبه مرکز مشاوره خانواده نیک‌روان برای شما مناسب‌تر است؟ (ظفر / خیابان ایران / اهمیتی ندارد) |
-
-### Public tenants (everyone else)
-
-`default_public_flow()` — two steps, no GHQ, ends with a lead capture:
+`DEFAULT_DEMO_FLOW` — the flow seeded for the demo tenant («مرکز مشاوره نمونه»):
+eleven steps, GHQ on, ends with a recommendation, and `for_other` enabled (the first
+step asks who the intake is for):
 
 | # | Key | Type | Question |
 |---|---|---|---|
-| 1 | `full_name` | text | (asked as part of the welcome) نام و نام خانوادگی |
-| 2 | `phone` | phone | شماره تماس |
+| 1 | `relationship` | choice | این اطلاعات برای چه کسی وارد می‌شود؟ (۸ گزینه: برای خودم / برای فرزندم / …) |
+| 2 | `spouse_relation` | choice | *conditional* (`relationship=برای فرزندم`) — کیفیت ارتباط شما با همسرتان چگونه است؟ |
+| 3 | `full_name` | text | نام و نام خانوادگی |
+| 4 | `phone` | phone | شماره تماس |
+| 5 | `gender` | choice | آقا / خانم |
+| 6 | `age` | number | سن |
+| 7 | `topic` | text | لطفاً موضوع اصلی یا مشکلی که برای آن به مشاوره نیاز دارید را بنویسید: |
+| 8 | `prev_therapy` | choice | آیا سابقه مراجعه قبلی به روان‌شناس یا روان‌پزشک داشته‌اید؟ (بله / خیر) |
+| 9 | `prev_detail` | text | *conditional* (`has_prev_therapy=بله`) — توضیح مختصری درباره درمان قبلی |
+| 10 | `preferred_gender` | choice | ترجیح می‌دهید جنسیت مشاور شما چه باشد؟ (آقا / خانم / فرقی ندارد) |
+| 11 | `branch` | choice | کدام شعبه مرکز مشاوره نمونه برای شما مناسب‌تر است؟ (شعبه مرکزی / شعبه شمال / اهمیتی ندارد) |
 
-The welcome text is deliberately shorter for a public tenant — it promises a callback
-rather than a counselor match.
+### New tenants
+
+`default_public_flow()` — the flow a newly created tenant starts with, and the fallback
+when a stored flow cannot be parsed: seven steps, GHQ on, ends with a recommendation:
+
+| # | Key | Type | Question |
+|---|---|---|---|
+| 1 | `relationship` | choice | این اطلاعات برای چه کسی وارد می‌شود؟ |
+| 2 | `spouse_relation` | choice | *conditional* (`relationship=برای فرزندم`) — کیفیت ارتباط با همسر |
+| 3 | `full_name` | text | نام و نام خانوادگی |
+| 4 | `phone` | phone | شماره تماس |
+| 5 | `topic` | text | موضوع اصلی یا مشکلی که برای آن به مشاوره نیاز دارید |
+| 6 | `age` | number | سن |
+| 7 | `preferred_gender` | choice | ترجیح جنسیت مشاور |
+
+There is deliberately no branch step: branch names are center-specific, and the
+tenant's admin adds one in the flow editor when the center has branches.
 
 ---
 
@@ -162,26 +171,29 @@ An empty message re-prompts with the same label. Everything else is accepted as-
 ### `phone`
 
 ```python
-phone = text.translate(PERSIAN_DIGITS)
-if not (phone.isdigit() and len(phone) == 11 and phone.startswith("09")):
-    return BotReply("⚠️ شماره تماس نامعتبر است. ...")
+phone = normalize_phone(text)   # digits folded, separators stripped, +98 → 0…
+err = phone_error(phone)        # None when the number is acceptable
+if err:
+    return BotReply(err)
 ```
 
-* Persian digits (`۰۱۲۳۴۵۶۷۸۹`) are converted to ASCII first.
-* The number must be **exactly 11 digits** and start with **`09`**.
-* `+98`, `0098`, spaces and dashes are **not** accepted.
+* Persian **and Arabic** digits are converted to ASCII first.
+* Spaces and dashes are stripped, and the `+98` / `0098` / `98` prefixes are folded to
+  the local `0…` form — those forms **are** accepted.
+* The result must be **exactly 11 digits** starting with `09`, with a known Iranian
+  mobile prefix (`0901`–`0905`, `0910`–`0919`, `0930`–`0939`, `0990`–`0999`).
+* A suspicious patterned number (long repeated runs and similar) is **rejected with
+  an error**, not merely flagged.
 
-After a valid number, the flow counts prior requests with the same phone and flags
-suspicious numbers:
+After a valid number, the flow counts prior requests with the same phone:
 
 ```python
 is_valid, req_count, _ = validate_phone_and_get_count(phone, full_name, tenant_id)
 data["request_count"] = req_count
-data["phone_suspicious"] = is_suspicious_phone(phone)
 ```
 
-**Nobody is blocked.** A repeated number is recorded and reviewed in the admin panel
-under conflicts — a suspicious number raises a flag, it does not stop the visitor.
+A number already registered under a **different name** is refused, so two people's
+records never merge.
 
 ### `number`
 
@@ -192,7 +204,8 @@ if not t.isdigit() or not (0 < int(t) < 150):
 ```
 
 The only rule is `0 < n < 150` — the same range is used for age and for any other
-numeric step. There is no per-step minimum or maximum.
+numeric step. There is no per-step minimum or maximum. On an LLM plan the free text is
+first interpreted by the LLM (so «سی و پنج» works) and this rule is the fallback.
 
 ### `choice`
 
@@ -200,8 +213,10 @@ The message must be **exactly one of the options**. Anything else returns:
 
 > لطفاً یکی از گزینه‌های زیر را انتخاب کنید:
 
-with the options as chips and `input_type="chips"`. The comparison is exact — no
-fuzzy matching, no Persian-digit normalisation on this path.
+with the options as chips and `input_type="chips"`. In the rule engine the comparison
+is exact — no fuzzy matching, no Persian-digit normalisation on this path. On an LLM
+plan the LLM first maps the free text onto one of the options, with the exact match as
+the fallback.
 
 ---
 
@@ -241,12 +256,13 @@ the old or the new flow format, and the answer still lands in the right place.
 3. `save_user_consultation()` records the request — **even when no counselor is
    found**, so a request is never lost.
 4. Each recommendation is fed back into the learning table as a success.
-5. The message lists the counselors with their reason and, for the Nikravan tenant
-   only, a booking link.
+5. The message lists the counselors with their reason and a booking link, resolved
+   from the tenant's name → URL mapping (falling back to `TEAM_PAGE_URL`).
 
-When nothing matched, the visitor still gets a reply and a request number:
+When nothing matched, the visitor still gets a reply — the request has already been
+recorded:
 
-> متأسفانه در حال حاضر مشاوری با این مشخصات یافت نشد؛ اما درخواست شما با شماره **۱۲** در مرکز نیک‌روان ثبت شد و کارشناسان ما با شما تماس می‌گیرند.
+> متأسفانه در حال حاضر مشاوری با این مشخصات یافت نشد؛ اما اطلاعات شما ثبت شد و کارشناسان مرکز آن را بررسی می‌کنند.
 
 ### `"lead_capture"`
 
@@ -263,15 +279,14 @@ returned.
 
 ## Editing a flow in the admin panel
 
-`POST /admin/save_flow` stores the flow JSON for a tenant. The panel edits the raw
-JSON, not a form — you can add steps, change types, add options, and attach
-conditions.
+The flow editor posts a single form to `POST /admin/flow` with the fields `welcome`,
+`ghq`, `ending`, `thanks_text` and `steps_json` (the steps as a JSON array). The steps
+are sanitised server-side before they are stored — unknown fields and malformed steps
+are dropped rather than saved.
 
-When a tenant's `flow_config` is empty or unparseable, `_parse_flow_config()` falls
-back to `default_public_flow()` instead of raising — a broken flow degrades to the
-short two-question version rather than a 500.
-
-`POST /admin/flow/new_step` appends a step to a tenant's flow.
+When a tenant's `flow_config` is empty or unparseable, `_parse_flow_config()` (in
+`app/tenants.py`) falls back to `default_public_flow()` instead of raising — a broken
+flow degrades to the default seven-step version rather than a 500.
 
 ---
 

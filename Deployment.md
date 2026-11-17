@@ -30,10 +30,13 @@ APScheduler==3.10.4
 pandas==2.2.3
 openpyxl==3.1.5
 httpx==0.28.1
+cryptography==44.0.1
 ```
 
-No PyTorch, no transformer, no model weights — the "AI" is rule-based and runs on the
-CPU in milliseconds.
+No PyTorch, no transformer, no model weights — the built-in matching engine is
+rule-based and runs on the CPU in milliseconds. (Tenants on an LLM plan call an
+external LLM endpoint configured by the operator; nothing model-sized ships with the
+image.)
 
 ---
 
@@ -49,11 +52,12 @@ cp .env.example .env
 | Variable | Default | What it does |
 |---|---|---|
 | `SECRET_KEY` | `""` | Signs the session cookies. **Must be set in production.** |
-| `ADMIN_PANEL_PASSWORD` | `""` | Fallback password for a tenant admin. |
+| `ADMIN_PANEL_PASSWORD` | `""` | Password of the seeded demo tenant's admin account. |
 | `SUPER_ADMIN_USERNAME` | `superadmin` | The super-admin username. |
-| `SUPER_ADMIN_PASSWORD` | falls back to `ADMIN_PANEL_PASSWORD` | The super-admin password. |
+| `SUPER_ADMIN_PASSWORD` | `""` | The super-admin password. When empty, no super admin is seeded. |
 | `CORS_ORIGINS` | `http://localhost:8000` | Comma-separated list of allowed origins. **Never `*`.** |
-| `WIDGET_ORIGIN` | `https://nikravan.org` | The widget host, used for the embed snippet. |
+| `WIDGET_ORIGIN` | `https://example.com` | The widget host, used for the embed snippet. |
+| `TEAM_PAGE_URL` | `https://example.com/team/` | The public team page the crawler reads. |
 | `CRAWLER_ENABLED` | `1` | Set to `0` to stop scheduled crawling. |
 | `CRAWL_STALE_AFTER_SECONDS` | `21600` (6 hours) | When the panel warns that availability data is old. |
 | `COOKIE_SECURE` | `0` | Set to `1` behind HTTPS. |
@@ -102,9 +106,10 @@ Then:
 | `/admin` | The admin panel |
 | `/api/chat/health` | Health check → `{"status":"ok"}` |
 
-**The database is created and seeded on the first boot.** There is no migration step —
-`init_all_dbs()` runs every `CREATE TABLE IF NOT EXISTS` and seeds the Nikravan
-tenant, the super-admin account, and the consultant roster from the JSON.
+**The database is created and seeded on the first boot.** `init_all_dbs()` runs every
+`CREATE TABLE IF NOT EXISTS`, the versioned migrations in `app/migrations.py` bring
+the schema current, and the seed creates the demo tenant, the super-admin account
+(when `SUPER_ADMIN_PASSWORD` is set), and the consultant roster from the JSON.
 
 ---
 
@@ -124,7 +129,7 @@ RUN mkdir -p data
 EXPOSE 8000
 HEALTHCHECK --interval=60s --timeout=10s --start-period=20s \
   CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/chat/health')" || exit 1
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "1"]
+CMD uvicorn app.main:app --host 0.0.0.0 --port 8000 --workers ${WEB_CONCURRENCY:-2} --proxy-headers
 ```
 
 Three details worth noting:
@@ -132,9 +137,10 @@ Three details worth noting:
 * **A slim base image** — no build tools in the final image.
 * **A built-in health check** that hits `/api/chat/health` every 60 seconds, with a
   20-second grace period for the first boot.
-* **`--workers 1`** — a single worker. This is deliberate: the rate limiter and the
-  scheduler live in process memory, so a second worker would double the rate limit
-  and start a second crawler. Scale with a reverse proxy, not with workers.
+* **The worker count comes from the environment** — `--workers ${WEB_CONCURRENCY:-2}`.
+  Multiple workers are safe: the rate limiter is database-backed and the scheduler
+  jobs take database leases, so a second worker neither doubles the limit nor starts
+  a second crawl.
 
 ### Compose
 
@@ -142,13 +148,14 @@ Three details worth noting:
 services:
   widget:
     build: .
-    container_name: nikravan-widget
+    container_name: counseling-widget
     restart: unless-stopped
     ports:
       - "127.0.0.1:8000:8000"
     env_file: .env
     environment:
       - CRAWLER_ENABLED=1
+      - WEB_CONCURRENCY=2
     volumes:
       - ./data:/app/data
       - ./.env:/app/.env:ro
@@ -172,7 +179,7 @@ curl http://127.0.0.1:8000/api/chat/health     # must return {"status":"ok"}
 ```nginx
 server {
     listen 443 ssl;
-    server_name widget.nikravan.org;
+    server_name widget.center.example;
 
     client_max_body_size 12m;
 
@@ -200,7 +207,7 @@ from — without it every request would look like it comes from the proxy.
 3. **Upload the real consultant Excel** from the panel so the production roster
    replaces the seed data.
 4. Update the embed snippets on the tenant sites with the real
-   `data-origin="https://widget.nikravan.org"`.
+   `data-origin="https://widget.center.example"`.
 
 ---
 
@@ -263,9 +270,10 @@ The GC **never deletes requests** — `user_requests` is the business record.
 
 ## Known limitations
 
-* **`--workers 1` is required.** The rate limiter is in-process, and the scheduler
-  would run twice with more workers. Horizontal scaling needs a shared store for the
-  limiter and a separate scheduler process.
+* **Worker count is configurable, not fixed.** `WEB_CONCURRENCY` sets it (2 in the
+  shipped compose file); the database-backed limiter and the leased scheduler jobs
+  keep workers consistent. The remaining scaling ceiling is SQLite itself — see the
+  next point.
 * **SQLite, not Postgres.** It is fine for a single-process deployment with a
   moderate number of tenants; a busy multi-tenant deployment would want a real
   database.

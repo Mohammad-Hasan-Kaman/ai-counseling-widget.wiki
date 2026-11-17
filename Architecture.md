@@ -16,7 +16,7 @@ graph TB
     subgraph Server["FastAPI process"]
         M["app/main.py<br/>middleware · headers · CORS · scheduler"]
         C["app/routers/chat.py<br/>/api/chat/*"]
-        AD["app/routers/admin.py<br/>/admin/*"]
+        AD["app/routers/*<br/>/admin/* (five modules)"]
         S["app/session_store.py<br/>flow state machine"]
         E["app/internal_ai_engine.py<br/>SpiralMatchEngine"]
         G["app/ghq_analyzer.py<br/>GHQ-28"]
@@ -49,9 +49,10 @@ that a clinic's site includes; it injects a stylesheet, a bubble button and a hi
 `iframe`. `static/widget-app.js` runs *inside* that iframe and owns the conversation.
 
 **Layer 2 — the HTTP surface.** `app/main.py` builds the FastAPI app, installs the
-middleware, mounts the static directory, and starts the scheduler. Two routers hang off it:
-`app/routers/chat.py` (what the widget talks to) and `app/routers/admin.py` (what the staff
-talk to).
+middleware, mounts the static directory, and starts the scheduler. The routers hang off
+it: `app/routers/chat.py` (what the widget talks to) and five `/admin` modules —
+`admin.py`, `inbox_leads.py`, `plans.py`, `report.py` and `super_routes.py`, with shared
+helpers in `panel_common.py` (what the staff talk to).
 
 **Layer 3 — the domain logic.** `app/session_store.py` is the flow engine: it holds the
 state machine, validates each answer against the current step's type, and decides what the
@@ -94,37 +95,39 @@ INTEGER column.
 |---|---|---|
 | `0` | Just started. Nothing collected yet. | Reads the first step of the flow. |
 | `1…N` | Answering step *N* of the flow. | Validates the answer, stores it in `data`, advances to step *N+1* — or to the GHQ stage, or to an ending. |
-| `GHQ` | Running the 28-item screen. | Records the yes/no answer, advances the question index, and at question 28 computes the scores. |
-| `RECOMMEND` | The end that shows the shortlist. | Produces the final message with the two counselors. |
-| `LEAD_CAPTURE` | The end that captures a lead for a callback. | Produces the thank-you message and the request row. |
-| `DONE` | Finished. The session is closed. | Returns the final message again (idempotent) and rejects further input. |
+| `-3` | The GHQ opt-in question. | Records the yes/no answer; «بله» starts the screen, «خیر» skips straight to the ending. |
+| `-1` | Running the 28-item screen. | Advances the question index, and at question 28 computes the scores. |
+| `-2` | Finished — the flow's ending has been produced (the `recommend` shortlist or the `lead_capture` thank-you). | Returns the final message again (idempotent) and rejects further input. |
 
 ### The steps
 
 A flow is a list of step dictionaries, stored per tenant in `tenants.flow_config` as JSON.
-The default flow is defined in `app/tenants.py` as `DEFAULT_NIKRAVAN_FLOW`; a tenant's panel
-editor rewrites that same JSON live.
+The seeded demo tenant's flow is `DEFAULT_DEMO_FLOW` in `app/tenants.py`; tenants created
+in the panel start from `default_public_flow()` in the same module. A tenant's panel
+editor rewrites the stored JSON live.
 
-A step has a `type` and a `key`, and optionally a `label`, `options`, `required`,
-`min`/`max`, and `if` conditions.
+A step has a `type` and a `key`, and optionally a `label`, `options`, a `source` key, and
+a `conditional` string.
 
 | Type | Validation | Stored as |
 |---|---|---|
 | `text` | Non-empty after stripping. | String. |
-| `phone` | Exactly 11 digits, Iranian mobile range `09xxxxxxxxx`, and not a "suspicious" number (see `is_suspicious_phone`). | String, normalized. |
-| `number` | Parses as an integer; `min`/`max` are enforced when present. | Integer. |
+| `phone` | Normalized first (+98 / 0098 prefixes and separators are folded to the local form), then exactly 11 digits in the Iranian mobile prefix ranges, and not a "suspicious" patterned number (see `is_suspicious_phone`). | String, normalized. |
+| `number` | Parses as an integer; accepted only when `0 < n < 150`. | Integer. |
 | `choice` | Must be one of the step's `options`. | The chosen option's value. |
+| `chips` / `chips+text` | Rendered as tappable chips (with an optional free-text box); validated like `choice` / `text`. | The chosen option's value or the typed text. |
 
 ### Conditional steps
 
-A step may carry an `if` clause — a list of `{key, op, value}` conditions that must all
-hold for the step to be shown. The operators are `eq`, `ne`, `in`, `gt`, `lt`, `gte`,
-`lte`, and `contains`. A step whose conditions fail is **skipped**, and the visitor never
-sees it.
+A step may carry a `conditional` — a single string of the form `"key=value"`. The step
+is shown only when the stored answer for `key` equals `value` (compared as strings; a
+stored boolean compares as «بله» / «خیر»). A step whose condition fails is **skipped**,
+and the visitor never sees it.
 
-This is how the default flow asks about a prior therapy history only when the answer to
-the previous step was "yes", and how it asks for a preferred counselor gender only when
-the visitor selected a female counselor or declined to say.
+This is how the flows ask for the details of a previous therapy only when the visitor
+said they have had therapy before (`conditional: "has_prev_therapy=بله"`), and how the
+demo flow asks about the spouse's relationship only when the visitor is seeking
+counseling for their child (`conditional: "relationship=برای فرزندم"`).
 
 ### The two endings
 
@@ -195,12 +198,20 @@ empty roster still leaves a callable lead in the panel.
 | `user_requests` | One row per intake request. | `tenant_id`, `full_name`, `phone`, `topic`, `ghq_scores`, `ghq_total`, `recommendations` (JSON), `request_number`, `session_token`, `custom_data` (JSON) |
 | `consultants` | The counselor roster. | `tenant_id`, `name`, `ability`, `location`, `education_experience`, `general_area`, `general_area_2`, `specializations`, `detailed_topics`, `age_range`, `license`, `notes` |
 | `upload_history` | Roster import log. | `tenant_id`, `consultant_count`, `file_size_bytes`, `uploaded_by` |
+| `widget_sessions` / `widget_messages` | Live chat sessions and their messages. | `token`, `tenant_id`, `state`, `data` (JSON), `expires_at` |
+| `plans` / `tenant_plans` | The plan catalogue and each tenant's subscription. | `code`, `monthly_quota`, `llm_mode`, `current_period_requests` |
+| `plan_history` | Plan changes per tenant. | `tenant_id`, `action`, `details` |
+| `topup_packages` / `topup_requests` | Purchasable top-ups and tenants' purchase requests. | `price_rials`, `requests_count`, `status` |
+| `audit_log` | The panel audit trail. | `actor`, `action`, `details` |
+| `few_shot_examples` | Super-admin examples that steer LLM plans. | `tenant_id`, `input`, `output` |
+| `rate_limits` | Rate-limit counters (fixed windows). | `key`, `window_start`, `count` |
+| `schema_version` | The applied-migration marker. | `version` |
 
 ### `data/appointments.db`
 
 | Table | Purpose | Key columns |
 |---|---|---|
-| `appointments` | One row per free slot. | `counselor_name`, `date`, `time`, `room`, `status`, `branch`, `fetched_at` |
+| `appointments` | One row per free slot. | `tenant_id`, `counselor_name`, `date`, `time`, `room`, `status`, `branch`, `fetched_at` |
 | `crawl_runs` | One row per crawl execution. | `started_at`, `finished_at`, `total`, `done`, `free_slots`, `ok`, `error` |
 
 ### `data/ai_knowledge.db`
@@ -211,13 +222,13 @@ empty roster still leaves a callable lead in the panel.
 
 ### Migrations
 
-`app/db.py` runs a lightweight migration pass at startup: it inspects `PRAGMA table_info`
-for each table and issues `ALTER TABLE … ADD COLUMN` for anything missing (for example
-`user_requests.branch`, `user_requests.tenant_id`, `user_requests.custom_data`). The
-`users` table is special-cased — if its primary key is not exactly
-`(tenant_id, phone, name_norm)`, the table is rebuilt into `users_new` and swapped. This
-exists because an older single-tenant schema keyed users on the phone number alone, and
-the composite key is what makes per-tenant identity correct.
+Schema changes are **versioned migrations** in `app/migrations.py`: a `schema_version`
+table records what has run, and each migration applies once. Two older mechanisms still
+run alongside: `app/db.py` adds missing `tenant_id` columns at startup, and the `users`
+table is special-cased in `app/user_db.py` — if its primary key is not exactly
+`(tenant_id, phone, name_norm)`, the table is rebuilt and swapped. That exists because an
+older single-tenant schema keyed users on the phone number alone, and the composite key
+is what makes per-tenant identity correct.
 
 SQLite is opened in **WAL mode** with `busy_timeout=5000`, which is what allows the admin
 panel to read while the crawler writes.
@@ -226,17 +237,17 @@ panel to read while the crawler writes.
 
 ## The scheduler
 
-`app/main.py` registers two jobs on an `AsyncIOScheduler` during `lifespan`:
+`app/main.py` registers three jobs on an `AsyncIOScheduler` during `lifespan`:
 
 | Job | Interval | What it does |
 |---|---|---|
-| `crawl_availability` | every 2 hours | Re-scrapes the center's public pages for free slots. |
-| `cleanup_sessions` | every 60 minutes | Deletes expired sessions and purges messages older than 30 days. |
+| `crawl` | every 2 hours | Re-scrapes the center's public pages for free slots. |
+| `gc_sessions` | every 60 minutes | Deletes sessions 30 days past expiry and purges messages older than 30 days. |
+| `monthly_quota_reset` | every 60 minutes | Resets plan quotas whose billing period has rolled over. |
 
-Because these live in the application process, **uvicorn must run with a single worker**.
-Two workers means two crawlers hitting the site and two copies of the in-memory rate-limit
-state. `docker-compose.yml` therefore uses `--workers 1`; if you need more throughput, put
-a reverse proxy in front and scale the box, not the worker count.
+The jobs are registered in every worker, but each run takes a **database lease**
+(`app/crawl_state.py`), so only one worker actually executes a given job. That is what
+makes the shipped multi-worker setup (`--workers ${WEB_CONCURRENCY:-2}`) safe.
 
 ---
 
@@ -267,7 +278,6 @@ with open slots this week outranks an equally-suitable colleague with none.
 2. Adds `X-Frame-Options: SAMEORIGIN` — **except** for `/widget`, which must be embeddable
    in an iframe on a third-party domain.
 3. Adds `Referrer-Policy: strict-origin-when-cross-origin`.
-4. Adds a restrictive `Content-Security-Policy` for the admin surface.
 
 CORS is an explicit allow-list built from `CORS_ORIGINS` (comma-separated domains).
 `"*"` is never used; the widget talks to its own server from an iframe, so the browser's
@@ -280,11 +290,11 @@ deployment.
 
 | Surface | Limit | Key | Enforcement |
 |---|---|---|---|
-| `/api/chat/*` | 30 requests / minute | client IP + session token | In-process counter in `app/routers/chat.py`; the 31st request in a window returns `429`. |
-| `/admin/login` | 10 failed attempts / 5 minutes | client IP | In-process counter; further attempts return `429`. |
+| `/api/chat/*` | 60 requests / 60 seconds | client IP + session token | Database-backed fixed window in `app/ratelimit.py`; the 61st request in a window returns `429`. |
+| `/admin/login` | 10 attempts / 5 minutes | client IP | The same database-backed limiter; further attempts return `429`. |
 
-Both counters live in the process, which is the same single-worker constraint as the
-scheduler.
+Because the counters live in SQLite, they are shared by every worker and survive
+restarts.
 
 ---
 
@@ -308,12 +318,14 @@ The most important ones:
 
 ## What is deliberately *not* here
 
-* **No external LLM.** No vendor SDK, no API key, no outbound inference call. The engine is
-  local and deterministic — see [Matching Engine](Matching-Engine).
+* **No required external LLM.** The built-in engine is local and deterministic — see
+  [Matching Engine](Matching-Engine). Tenants on an LLM plan can optionally call an
+  operator-configured LLM endpoint (`app/llm_service.py`), with the rule engine as the
+  fallback.
 * **No websocket layer.** The widget uses plain `fetch` request/response; there is no
   streaming, so a message is rendered when the whole response is ready.
 * **No message queue.** The crawler runs in-process on the scheduler.
-* **No multi-worker support.** By design, as described above.
+* **Multi-worker is supported.** Rate limiting is database-backed and the scheduler jobs are lease-guarded, as described above.
 * **No client-side PHI storage.** The visitor's answers live in the server-side session
   row and in `user_requests`; the browser only holds the opaque session token.
 

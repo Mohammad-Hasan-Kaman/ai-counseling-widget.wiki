@@ -1,8 +1,8 @@
 # Crawler
 
 `app/crawler.py` keeps the widget's availability data fresh. It reads the public team
-pages of `nikravan.org`, extracts the free appointment slots, and writes them into
-`data/appointments.db`.
+pages of the center's website (the `TEAM_PAGE_URL` environment variable), extracts the
+free appointment slots, and writes them into `data/appointments.db`.
 
 The crawler is what makes the "نوبت آزاد در دسترس" reason in a counselor
 recommendation true — and it is also the only part of the system that talks to an
@@ -14,7 +14,7 @@ external site.
 
 | Source | Used for |
 |---|---|
-| `https://nikravan.org/team/` | The list of counselors and their personal page URLs. |
+| `TEAM_PAGE_URL` (for example `https://center.example/team/`) | The list of counselors and their personal page URLs. |
 | Each counselor's page | The appointment table and the free rows in it. |
 
 The team page is parsed by selecting `h4 a` and keeping the links whose `href`
@@ -22,14 +22,14 @@ contains `team/`. The result is written to `data/mapping.json`:
 
 ```json
 {
-  "نام مشاور": "https://nikravan.org/team/.../"
+  "نام مشاور": "https://center.example/team/.../"
 }
 ```
 
 This file is the **name → booking URL** map. It is also what the widget uses to put a
 "مشاهده نوبت‌ها و رزرو در سایت" link next to a recommendation — and the lookup there
 is fuzzy, using the same `names_match()` as the matcher, with
-`https://nikravan.org/team/` as the fallback.
+`TEAM_PAGE_URL` as the fallback.
 
 ---
 
@@ -211,8 +211,9 @@ wrapped in a `try/except`, so a broken callback cannot kill the crawl.
 * **It does not log in.** Every page it reads is public.
 * **It does not clear the database on failure.** Stale-but-valid data is preferred
   over no data, and the panel is told the data is stale.
-* **It does not touch the other tenants.** The crawled availability is global — the
-  `appointments` table has no `tenant_id` — because it describes one physical centre.
+* **Availability is per tenant.** The `appointments` table carries a `tenant_id`, and
+  a tenant's crawl covers its own center's pages, so one tenant's slots never leak into
+  another tenant's recommendations.
 
 ---
 

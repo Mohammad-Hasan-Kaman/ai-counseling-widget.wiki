@@ -3,7 +3,7 @@
 > **A drop-in Persian/RTL chat widget that triages a visitor, screens them with GHQ-28,
 > matches them to the right counselor — and gives every clinic its own API key, admin
 > panel and configurable intake flow.**
-> One `<script>` tag on a clinic's website. No SDK, no build step, no third-party AI service.
+> One `<script>` tag on a clinic's website. No SDK, no build step — and the built-in matching engine needs no third-party AI service.
 
 ---
 
@@ -26,11 +26,14 @@ It serves two audiences at once:
   broadcast an announcement, trigger the availability crawler, and rate the engine's
   recommendations so the matcher improves.
 
-The part worth understanding before reading further: **the "AI" is not a hosted language
-model.** It is a local, deterministic engine — clinical concept extraction from free text,
-fuzzy counselor-name matching, age-bound parsing, weighted scoring over a counselor roster,
-and a feedback table that re-weights future matches. Nothing a visitor types leaves the
-server, there is no API key for an LLM vendor, and there is no per-message cost.
+The part worth understanding before reading further: **the built-in "AI" is not a hosted
+language model.** It is a local, deterministic engine — clinical concept extraction from
+free text, fuzzy counselor-name matching, age-bound parsing, weighted scoring over a
+counselor roster, and a feedback table that re-weights future matches. With the built-in
+engine, nothing a visitor types leaves the server and there is no per-message cost.
+Tenants on an LLM plan can optionally route the conversation through an LLM endpoint
+their operator configures (see [Architecture](Architecture)); the rule engine remains the
+fallback there.
 
 ---
 
@@ -68,7 +71,7 @@ server, there is no API key for an LLM vendor, and there is no per-message cost.
 | **Admin panel** | `app/routers/admin.py`, `app/templates/` | Dashboard, full conversation inbox, lead table with Persian Excel export, conflict resolution, announcement broadcast, flow editor, consultant roster manager, feedback, crawl control, super-admin tenant management. |
 | **Signed sessions & hardened cookies** | `app/auth.py` | PBKDF2-SHA256 password hashing (100k iterations), `itsdangerous` signed cookies, `httponly` + `samesite=lax`, optional `secure` flag. |
 | **Security headers & CORS** | `app/main.py` | `nosniff`, `X-Frame-Options: SAMEORIGIN` (except `/widget`, which must be embeddable), `strict-origin-when-cross-origin`, and an explicit origin allow-list. |
-| **Rate limiting** | `app/routers/chat.py`, `app/routers/admin.py` | 30 requests/minute per IP+session on the chat API; 10 failed logins per IP per 5 minutes on the panel. |
+| **Rate limiting** | `app/ratelimit.py`, `app/routers/chat.py`, `app/routers/admin.py` | 60 requests per 60 seconds per IP+session on the chat API; 10 login attempts per IP per 5 minutes on the panel. Both counters are database-backed, so they are shared across workers. |
 
 ---
 
@@ -108,8 +111,8 @@ The state machine, its negative states, and the conditional-step rules are docum
 
 | Layer | Choice | Note |
 |---|---|---|
-| HTTP framework | **FastAPI 0.115.6** | Pydantic request models, `lifespan` hooks, `APIRouter` for the two route groups. |
-| ASGI server | **uvicorn 0.34.0** | `app.main:app`, one worker — the scheduler and the in-process rate-limit state assume a single worker. |
+| HTTP framework | **FastAPI 0.115.6** | Pydantic request models, `lifespan` hooks, `APIRouter` for the route groups. |
+| ASGI server | **uvicorn 0.34.0** | `app.main:app`; the worker count comes from `WEB_CONCURRENCY` (2 in the shipped compose file). Rate limiting and scheduled jobs are database-backed, so workers do not diverge. |
 | Templates | **Jinja2 3.1.5** | The admin panel and the landing page. |
 | Storage | **SQLite** (3 files) | `user_records.db`, `appointments.db`, `ai_knowledge.db` under `data/`. WAL mode, `busy_timeout=5000`. |
 | Scheduling | **APScheduler 3.10.4** | AsyncIOScheduler: the crawl every 2 h, the session GC every 60 min. |
@@ -122,10 +125,11 @@ The state machine, its negative states, and the conditional-step rules are docum
 
 ## Design decisions worth knowing up front
 
-**One worker, on purpose.** `docker-compose.yml` starts uvicorn with `--workers 1`, and the
-scheduler jobs are registered in `lifespan`. Multiple workers would start multiple crawlers
-and split the in-memory rate-limit counters. Scale vertically, not horizontally, unless you
-move the scheduler out of the process.
+**Multiple workers are safe.** The Dockerfile starts uvicorn with
+`--workers ${WEB_CONCURRENCY:-2}`, and nothing critical lives in process memory: the
+rate-limit counters are rows in SQLite (`app/ratelimit.py`), and the scheduler jobs
+registered in `lifespan` take database leases (`app/crawl_state.py`) so only one worker
+runs a given job at a time.
 
 **The API key is the tenant identity.** It is a bearer credential carried in the iframe's
 query string, mapped to a tenant row. It scopes the flow, the counselor roster, the
@@ -134,7 +138,7 @@ the new key on the next page load.
 
 **Domain allow-list is optional but recommended.** A tenant may list the domains its widget
 may be embedded on. The check is an exact host match or a subdomain match — deliberately
-**not** a substring check, so `notnikravan.org` cannot impersonate `nikravan.org`.
+**not** a substring check, so `notexample.com` cannot impersonate `example.com`.
 
 **The lead is written before the match runs.** This was a deliberate fix (see
 `CHANGELOG.md`): if the engine returns nothing, the request still exists and the staff can
@@ -160,12 +164,26 @@ ai-counseling-widget/
 │   ├── internal_ai_engine.py    SpiralMatchEngine — concept extraction + learning weights
 │   ├── ghq_analyzer.py          GHQ-28 instrument, scoring and interpretation
 │   ├── crawler.py               Availability crawler
+│   ├── crawl_state.py           Database leases for the scheduled jobs
+│   ├── ratelimit.py             Database-backed fixed-window rate limiter
 │   ├── user_db.py               Users, requests, consultant roster, conflict handling
 │   ├── admin_tools.py           Persian Excel export, broadcast helpers
 │   ├── excel_to_json.py         Spreadsheet → roster JSON converter
+│   ├── plan_service.py          Plans, quotas, top-ups, plan history
+│   ├── llm_service.py           LLM provider calls for LLM plans
+│   ├── llm_flow.py              The flow engine's LLM mode (with rule fallback)
+│   ├── encryption_service.py    Fernet encryption for stored LLM API keys
+│   ├── audit_service.py         Panel audit log
+│   ├── report_service.py        Tenant report aggregation and CSV export
+│   ├── migrations.py            Versioned database migrations
 │   ├── routers/
 │   │   ├── chat.py              /api/chat/* — the widget's HTTP surface
-│   │   └── admin.py             /admin/* — the panel
+│   │   ├── admin.py             /admin/* — the panel
+│   │   ├── inbox_leads.py       /admin/* — inbox and leads
+│   │   ├── plans.py             /admin/* — plans, top-ups, super-admin plan tools
+│   │   ├── report.py            /admin/* — report page and CSV export
+│   │   ├── super_routes.py      /admin/* — super-admin tenant management
+│   │   └── panel_common.py      Shared panel helpers
 │   └── templates/               Jinja2 templates for the panel
 ├── static/
 │   ├── widget.js                The embed loader (the <script> tag)
@@ -173,6 +191,7 @@ ai-counseling-widget/
 │   ├── widget.html              The iframe document
 │   ├── widget.css               Widget styling
 │   ├── landing.html             The product landing page at /
+│   ├── pricing.html             The public pricing page
 │   └── demo.html                The per-tenant demo page
 ├── data/                        SQLite files + roster JSON (git-ignored)
 ├── Dockerfile

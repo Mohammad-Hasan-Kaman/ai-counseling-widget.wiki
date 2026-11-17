@@ -129,6 +129,11 @@ Two of these fire on **age alone**, not on the concept: a visitor aged 12–19 g
 youth rule, and a visitor under 12 gets the child rule. The age band widens the
 condition — it does not replace it.
 
+Four of the rows — the literal «جنس مخالف» phrase, sexual-health, education and
+learning-disability keywords — are not concept rules at all: they live in a separate
+`_EXACT_TOPIC_RULES` list and fire directly on keyword pairs in the raw topic text,
+without concept extraction.
+
 ### GHQ rules
 
 The GHQ scores are only used if the visitor actually completed the screen
@@ -217,18 +222,19 @@ per tenant, per counselor, per concept. A concept that is not in
 
 ## Step 5 — The result
 
-The list is sorted by score, descending, and truncated to **two**:
+The list is sorted by score, descending, and truncated to **two**
+(`TOP_N_RESULTS = 2`):
 
 ```python
 scored_list.sort(key=lambda x: x["score"], reverse=True)
-return scored_list[:2]
+return _differentiate(scored_list[:TOP_N_RESULTS])
 ```
 
 Each entry:
 
 ```python
 {
-    "name": "دکتر سارا امیدبیگی",
+    "name": "دکتر سارا محمدی",
     "score": 187.4,
     "ability": 3.0,
     "free_slots": 4,
@@ -238,8 +244,10 @@ Each entry:
 }
 ```
 
-The **reason** is the first two collected reasons, joined with `"، "`, de-duplicated in
-order. If no rule fired, the fallback is:
+The **reason** is assembled from the boosts that fired, de-duplicated in order and
+joined with `"، "`. `_differentiate()` then adjusts the final results so two counselors
+do not carry identical wording — each is described by the strongest specialization tier
+that sets them apart. If no rule fired, the fallback is:
 
 > تطابق با رده سنی، موضوع مراجع و تخصص‌های مرکز
 
@@ -257,7 +265,7 @@ forgiving:
 2. **Compare without spaces** — exact, or one contains the other.
 3. **Long-prefix rule** — single-token names of equal length (≥ 8 chars) that share an
    80% prefix with at most 2 trailing characters apart match. This is what makes
-   `محسا امیدبیگی` match `محسا امیدبیکی`.
+   `مهسا محمدی` match `محسا محمدی`.
 4. **Token-subset rule** — every token of the shorter name appears in the longer one.
 5. **One-letter-difference rule** — with a safety condition, so that
    `زهرا مجاهدی` and `زهرا نیلی` do **not** match. For a 2-token name, both tokens must
@@ -274,9 +282,12 @@ Because this function is expensive and the same pairs repeat, it is cached in
 * **It does not diagnose.** The output is a counselor recommendation with reasons, not a
   clinical opinion. The GHQ screen is a screening instrument, and the widget presents it
   as such.
-* **It does not use an LLM.** Every score is a literal addition in the source. There is
-  no model call, no embedding, no vector search — despite the name of the file, the
-  matching is deterministic string work over a small roster.
+* **The engine itself does not use an LLM.** Every score is a literal addition in the
+  source. There is no model call, no embedding, no vector search — despite the name of
+  the file, the matching is deterministic string work over a small roster. On LLM plans
+  the surrounding flow layer (`app/llm_flow.py`) interprets the visitor's free text, but
+  the ranking still comes from this engine — and the engine is the fallback when the LLM
+  is unavailable.
 * **It does not use the free-slot count as a tiebreaker beyond the cap.** Twenty points
   is the ceiling, and it is added before the learning multiplier.
 
