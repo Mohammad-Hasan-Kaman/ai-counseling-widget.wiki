@@ -277,12 +277,41 @@ Six routes under `/admin/super/`:
 | `POST /admin/super/tenants/{id}/add-admin` | Adds another admin account for a clinic. |
 | `POST /admin/super/tenants/{id}/assign-plan` | Assigns a plan to a clinic; the same area resets quotas and applies a quota override. |
 | `POST /admin/super/tenants/{id}/llm` | Sets the clinic's LLM endpoint and (Fernet-encrypted) API key; `/llm/models` and `/llm/test` probe the provider. |
-| `GET/POST /admin/super/plans` (+ `/new`, `/{id}/edit`) | The plan catalogue: create and edit plans (quota, price, LLM mode). |
+| `GET/POST /admin/super/plans` (+ `/new`, `/{id}/edit`) | The plan catalogue: create and edit plans (mode, tier, LLM settings, and the two monthly limits — see below). |
 | `GET/POST /admin/super/topups` | Top-up packages and tenants' purchase requests. |
 | `GET/POST /admin/super/examples` | Few-shot examples that steer the LLM plans. |
 
 The super-admin dashboard (`super_tenants.html`) lists every clinic with its slug,
 status, key, user count and request count.
+
+### Plan tiers and limits
+
+Since migration 16 the catalogue has three commercial tiers (the old
+fourth tier was removed and its features merged upward; names shifted
+one step down):
+
+| Tier | Mode | Smart messages / month | Introductions / month | Production price |
+|---|---|---|---|---|
+| Base | Weak (rule engine, no AI) | unlimited (not metered) | 30 | 1,960,000 تومان |
+| Standard | Advanced, DeepSeek | 1,500 | 80 | 4,980,000 تومان |
+| Professional | Advanced, customer's own model | unlimited | 200 | negotiated |
+
+The Professional tier is the only one with the periodic report; the
+learning-from-feedback and multi-admin features are Standard and
+Professional. Gates read the tier stored on the plan (`plans.tier`),
+never the quota values.
+
+Both monthly limits are edited per plan in the plan form
+(`super_plan_form.html`) and saved through `plan_service.update_plan`.
+Blank or `-1` means unlimited; `0` locks from the start. Values are
+range-validated (an oversized value is a form error, not a database
+overflow), and the `plan.update` audit entry records the new limits
+together with the previous ones. Enforcement (`check_lock`,
+`increment_messages`, `increment_introductions`) reads only the stored
+plan row, so a panel change takes effect immediately with no code
+change. Prices themselves are presentation data on the public pricing
+page — plan records carry no price column and there is no payment
+gateway; plans are assigned by the super admin.
 
 ---
 

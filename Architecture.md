@@ -199,7 +199,7 @@ empty roster still leaves a callable lead in the panel.
 | `consultants` | The counselor roster. | `tenant_id`, `name`, `ability`, `location`, `education_experience`, `general_area`, `general_area_2`, `specializations`, `detailed_topics`, `age_range`, `license`, `notes` |
 | `upload_history` | Roster import log. | `tenant_id`, `consultant_count`, `file_size_bytes`, `uploaded_by` |
 | `widget_sessions` / `widget_messages` | Live chat sessions and their messages. | `token`, `tenant_id`, `state`, `data` (JSON), `expires_at` |
-| `plans` / `tenant_plans` | The plan catalogue and each tenant's subscription. | `code`, `monthly_quota`, `llm_mode`, `current_period_requests` |
+| `plans` / `tenant_plans` | The plan catalogue and each tenant's subscription. | `mode`, `tier`, `message_quota`, `introduction_quota` |
 | `plan_history` | Plan changes per tenant. | `tenant_id`, `action`, `details` |
 | `topup_packages` / `topup_requests` | Purchasable top-ups and tenants' purchase requests. | `price_rials`, `requests_count`, `status` |
 | `audit_log` | The panel audit trail. | `actor`, `action`, `details` |

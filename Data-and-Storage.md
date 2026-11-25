@@ -358,7 +358,7 @@ in `app/migrations.py` (the applied version is recorded in `schema_version`):
 
 | Table | Purpose |
 |---|---|
-| `plans` | The plan catalogue: code, monthly quota, price, LLM mode. |
+| `plans` | The plan catalogue: name, mode, tier, LLM settings, and the two monthly limits (`message_quota`, `introduction_quota`; `-1` = unlimited). No price column — prices live on the public pricing page. |
 | `tenant_plans` | Each tenant's current plan and period usage. |
 | `plan_history` | One row per plan change, for the record. |
 | `topup_packages` | Purchasable request top-ups. |
